@@ -103,13 +103,21 @@ document.getElementById('suara').onclick = e => {
   ucapkan('Suara aktif');
 };
 
+let ucapan; // disimpan agar tidak terhapus browser sebelum selesai bicara
 function ucapkan(teks) {
-  speechSynthesis.cancel();
-  const u = new SpeechSynthesisUtterance(teks);
-  u.lang = 'id-ID';
-  const v = speechSynthesis.getVoices().find(v => v.lang.replace('_', '-') === 'id-ID');
-  if (v) u.voice = v;
-  speechSynthesis.speak(u);
+  const tombolSuara = document.getElementById('suara');
+  if (speechSynthesis.speaking || speechSynthesis.pending) speechSynthesis.cancel();
+  speechSynthesis.resume();
+  ucapan = new SpeechSynthesisUtterance(teks);
+  const semua = speechSynthesis.getVoices();
+  const v = semua.find(v => /^(id|in)([-_]|$)/i.test(v.lang));
+  if (v) { ucapan.voice = v; ucapan.lang = v.lang; } // kalau tidak ada, pakai suara bawaan
+  ucapan.onstart = () => tombolSuara.textContent = 'Bersuara: ' + (v ? v.name : 'suara bawaan');
+  ucapan.onerror = e => {
+    if (e.error !== 'interrupted' && e.error !== 'canceled')
+      tombolSuara.textContent = 'Suara gagal: ' + e.error;
+  };
+  setTimeout(() => speechSynthesis.speak(ucapan), 100);
 }
 
 function cekSuara() {
@@ -151,7 +159,3 @@ mulai();
 </script>
 </body>
 </html>
-
-
-
-
