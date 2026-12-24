@@ -1,0 +1,12 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Filter Tangan</title>
+<h1>Filter Tangan</h1>
+<video id="kamera" autoplay playsinline muted style="width:100%;max-width:640px;transform:scaleX(-1)"></video>
+<script>
+  const video = document.getElementById('kamera');
+  navigator.mediaDevices.getUserMedia({ video: true })
+    .then(stream => video.srcObject = stream)
+    .catch(err => alert('Kamera gagal: ' + err.message));
+</script>
