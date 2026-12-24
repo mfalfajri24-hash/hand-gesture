@@ -1,12 +1,148 @@
 <!DOCTYPE html>
+<html lang="id">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Filter Tangan</title>
+<style>
+  body { margin:0; padding:16px; font-family:system-ui,sans-serif; background:#10231f; color:#f2fff9; text-align:center }
+  canvas { width:100%; max-width:800px; border:3px solid #5ce0b0; border-radius:8px }
+  button { font:inherit; padding:10px 20px; margin:8px; cursor:pointer; background:#5ce0b0; color:#10231f; border:0; border-radius:6px }
+</style>
+</head>
+<body>
 <h1>Filter Tangan</h1>
-<video id="kamera" autoplay playsinline muted style="width:100%;max-width:640px;transform:scaleX(-1)"></video>
-<script>
-  const video = document.getElementById('kamera');
-  navigator.mediaDevices.getUserMedia({ video: true })
-    .then(stream => video.srcObject = stream)
-    .catch(err => alert('Kamera gagal: ' + err.message));
+<p id="status">Memuat...</p>
+<canvas id="layar" width="640" height="480"></canvas><br>
+<button id="ganti">Ganti filter</button>
+<video id="kamera" autoplay playsinline muted hidden></video>
+
+<script type="module">
+import { HandLandmarker, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
+
+const video = document.getElementById('kamera');
+const layar = document.getElementById('layar');
+const ctx = layar.getContext('2d');
+const status = document.getElementById('status');
+const kecil = document.createElement('canvas'); // untuk efek kotak-kotak
+
+// DAFTAR FILTER seperti di video
+const filter = ['Thermal', 'Sketsa', 'Garis warna-warni', 'Negatif', 'Kotak-kotak', 'Merah'];
+let nomor = 0, menyentuh = false, pelacak;
+
+function gantiFilter() { nomor = (nomor + 1) % filter.length; }
+document.getElementById('ganti').onclick = gantiFilter;
+
+async function mulai() {
+  try {
+    // 1. nyalakan kamera
+    video.srcObject = await navigator.mediaDevices.getUserMedia({ video: true });
+    await video.play();
+    layar.width = video.videoWidth;
+    layar.height = video.videoHeight;
+    // 2. muat pelacak tangan
+    status.textContent = 'Memuat pelacak tangan...';
+    const fileset = await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm");
+    pelacak = await HandLandmarker.createFromOptions(fileset, {
+      baseOptions: { modelAssetPath: "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task" },
+      runningMode: 'VIDEO',
+      numHands: 2
+    });
+    gambar();
+  } catch (err) {
+    status.textContent = 'Gagal: ' + err.message + '. Pastikan kamera aktif dan diizinkan, lalu muat ulang.';
+  }
+}
+
+function gambar() {
+  const w = layar.width, h = layar.height;
+  // gambar kamera seperti cermin
+  ctx.save();
+  ctx.translate(w, 0);
+  ctx.scale(-1, 1);
+  ctx.drawImage(video, 0, 0, w, h);
+  ctx.restore();
+
+  const tangan = pelacak.detectForVideo(video, performance.now()).landmarks
+    .map(t => t.map(p => ({ x: (1 - p.x) * w, y: p.y * h })))
+    .sort((a, b) => a[0].x - b[0].x);
+
+  // sentuhkan jempol ke kelingking = ganti filter
+  const sentuh = tangan.some(t => jarak(t[4], t[20]) < jarak(t[0], t[9]) * 0.4);
+  if (sentuh && !menyentuh) gantiFilter();
+  menyentuh = sentuh;
+
+  if (tangan.length === 2) {
+    const [kiri, kanan] = tangan;
+    // 8 = ujung telunjuk, 4 = ujung jempol
+    beriEfek([kiri[8], kanan[8], kanan[4], kiri[4]]);
+  }
+  for (const t of tangan) {
+    ctx.fillStyle = '#5ce0b0';
+    for (const i of [4, 8, 20]) {
+      ctx.beginPath();
+      ctx.arc(t[i].x, t[i].y, 6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  status.textContent = 'Angkat dua tangan. Filter: ' + filter[nomor];
+  requestAnimationFrame(gambar);
+}
+
+function jarak(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
+
+function beriEfek(titik) {
+  const w = layar.width, h = layar.height, jenis = filter[nomor];
+  const kotak = jenis === 'Kotak-kotak';
+  const lw = kotak ? 40 : 320, lh = Math.round(lw * h / w);
+  kecil.width = lw;
+  kecil.height = lh;
+  const k = kecil.getContext('2d', { willReadFrequently: true });
+  k.drawImage(layar, 0, 0, lw, lh);
+
+  if (!kotak) {
+    const gbr = k.getImageData(0, 0, lw, lh), d = gbr.data;
+    const terang = new Float32Array(lw * lh);
+    for (let i = 0; i < terang.length; i++)
+      terang[i] = 0.3 * d[i*4] + 0.59 * d[i*4+1] + 0.11 * d[i*4+2];
+
+    for (let i = 0; i < terang.length; i++) {
+      const p = i * 4, t = terang[i], x = i % lw, y = Math.floor(i / lw);
+      let warna;
+      if (jenis === 'Thermal') {
+        const v = t / 255;
+        warna = [1.5, 1, 0.5].map(pusat => 255 * (1.5 - Math.abs(v * 2 - pusat) * 2));
+      } else if (jenis === 'Sketsa') {
+        const beda = Math.abs(t - (terang[i+1] ?? t)) + Math.abs(t - (terang[i+lw] ?? t));
+        const g = 255 - beda * 8;
+        warna = [g, g, g];
+      } else if (jenis === 'Garis warna-warni') {
+        const pelangi = [[255,0,90], [255,210,0], [0,200,120], [40,90,255], [190,0,220]];
+        warna = pelangi[Math.floor((x + y + performance.now() / 40) / 8) % 5];
+      } else if (jenis === 'Negatif') {
+        warna = [255 - d[p], 255 - d[p+1], 255 - d[p+2]];
+      } else {
+        warna = [t * 1.6, 0, 0];
+      }
+      [d[p], d[p+1], d[p+2]] = warna;
+    }
+    k.putImageData(gbr, 0, 0);
+  }
+
+  ctx.save();
+  ctx.beginPath();
+  titik.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y));
+  ctx.closePath();
+  ctx.clip(); // efek hanya di dalam bidang
+  ctx.imageSmoothingEnabled = !kotak;
+  ctx.drawImage(kecil, 0, 0, w, h);
+  ctx.restore();
+  ctx.strokeStyle = 'white';
+  ctx.lineWidth = 2;
+  ctx.stroke(); // garis tepi bidang
+}
+
+mulai();
 </script>
+</body>
+</html>
