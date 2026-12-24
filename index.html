@@ -1,7 +1,131 @@
 <!DOCTYPE html>
 <html lang="id">
 <head>
+<meta charset="utf-8"><!DOCTYPE html>
+<html lang="id">
+<head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Filter Tangan</title>
+<style>
+  body { margin:0; padding:16px; font-family:system-ui,sans-serif; background:#10231f; color:#f2fff9; text-align:center }
+  canvas { width:100%; max-width:800px; border:3px solid #5ce0b0; border-radius:8px }
+  button { font:inherit; padding:10px 20px; margin:8px; cursor:pointer; background:#5ce0b0; color:#10231f; border:0; border-radius:6px }
+</style>
+</head>
+<body>
+<h1>Filter Tangan</h1>
+<p id="status">Memuat...</p>
+<canvas id="layar" width="640" height="480"></canvas><br>
+<video id="kamera" autoplay playsinline muted hidden></video>
+
+<script type="module">
+import { HandLandmarker, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
+
+const video = document.getElementById('kamera');
+const layar = document.getElementById('layar');
+const ctx = layar.getContext('2d');
+const status = document.getElementById('status');
+
+// kartu: jempol, telunjuk, tengah, manis, kelingking, semua jari
+const kartu = [
+  ['Assalamualaikum', '#0b8f6a'],
+  ['Perkenalkan', '#2456d6'],
+  ['Nama saya Muhammad Furqon Al Fajr', '#e63956'],
+  ['Asal Surabaya', '#8a2bc2'],
+  ['Sekolah MA Alif Laam Miim', '#c46a00'],
+  ['Salam kenal', '#d6246e']
+];
+let nomor = -1, pelacak;
+
+// tombol 1-6 di keyboard sebagai cadangan
+let tombol = -1;
+addEventListener('keydown', e => { if (e.key >= '1' && e.key <= '6') tombol = e.key - 1; });
+addEventListener('keyup', () => tombol = -1);
+
+async function mulai() {
+  try {
+    // 1. nyalakan kamera
+    video.srcObject = await navigator.mediaDevices.getUserMedia({ video: true });
+    await video.play();
+    layar.width = video.videoWidth;
+    layar.height = video.videoHeight;
+    // 2. muat pelacak tangan
+    status.textContent = 'Memuat pelacak tangan...';
+    const fileset = await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm");
+    pelacak = await HandLandmarker.createFromOptions(fileset, {
+      baseOptions: { modelAssetPath: "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task" },
+      runningMode: 'VIDEO',
+      numHands: 2
+    });
+    gambar();
+  } catch (err) {
+    status.textContent = 'Gagal: ' + err.message + '. Pastikan kamera aktif dan diizinkan, lalu muat ulang.';
+  }
+}
+
+function gambar() {
+  const w = layar.width, h = layar.height;
+  // gambar kamera seperti cermin
+  ctx.save();
+  ctx.translate(w, 0);
+  ctx.scale(-1, 1);
+  ctx.drawImage(video, 0, 0, w, h);
+  ctx.restore();
+
+  const tangan = pelacak.detectForVideo(video, performance.now()).landmarks
+    .map(t => t.map(p => ({ x: (1 - p.x) * w, y: p.y * h })))
+    .sort((a, b) => a[0].x - b[0].x);
+
+  nomor = tombol;
+  for (const t of tangan) {
+    const jari = jariTerbuka(t);
+    // kartu muncul kalau hanya SATU jari yang terbuka
+    if (jari.filter(Boolean).length === 1) nomor = jari.indexOf(true);
+    if (jari.every(Boolean)) nomor = 5; // lima jari = salam kenal
+    ctx.fillStyle = '#5ce0b0';
+    for (const i of [4, 8, 12, 16, 20]) {
+      ctx.beginPath();
+      ctx.arc(t[i].x, t[i].y, 6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  if (nomor >= 0) tampilkanKartu();
+  status.textContent = 'Angkat satu jari: jempol, telunjuk, tengah, manis, kelingking, atau buka semua jari';
+  requestAnimationFrame(gambar);
+}
+
+function jarak(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
+
+// hasil: [jempol, telunjuk, tengah, manis, kelingking]
+function jariTerbuka(t) {
+  const jempol = jarak(t[4], t[17]) > jarak(t[3], t[17]) * 1.1 &&
+                 jarak(t[4], t[5]) > jarak(t[0], t[9]) * 0.6;
+  const lain = [8, 12, 16, 20].map(i => jarak(t[0], t[i]) > jarak(t[0], t[i - 2]) * 1.15);
+  return [jempol, ...lain];
+}
+
+function tampilkanKartu() {
+  const [teks, warna] = kartu[nomor];
+  const w = layar.width, h = layar.height;
+  ctx.save();
+  ctx.fillStyle = warna;
+  ctx.fillRect(0, h * 0.8, w, h * 0.2);
+  ctx.font = 'bold 40px system-ui';
+  const ukuran = Math.min(h * 0.08, 40 * w * 0.9 / ctx.measureText(teks).width);
+  ctx.font = `bold ${ukuran}px system-ui`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = 'white';
+  ctx.fillText(teks, w / 2, h * 0.9);
+  ctx.restore();
+}
+
+mulai();
+</script>
+</body>
+</html>
+
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Filter Tangan</title>
 <style>
